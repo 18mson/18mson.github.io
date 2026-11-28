@@ -90,6 +90,16 @@ export function buildStars(count: number, seed = 7): StarField {
     }
 
     size[i] = 0.6 + Math.pow(rng(), 3) * 1.5;
+
+    // Bersihkan area lubang hitam di pusat galaksi: bintang yang jatuh di dalam
+    // event horizon didorong keluar membentuk gugus bintang inti yang padat
+    const dCenter = Math.hypot(x[i], z[i]);
+    if (dCenter < 0.048) {
+      const push = (0.052 + rng() * 0.065) / (dCenter || 0.01);
+      x[i] *= push;
+      z[i] *= push;
+    }
+
     bucket[i] = ci * ALPHA_TIERS.length + alphaTier();
   }
 

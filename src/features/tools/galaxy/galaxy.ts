@@ -38,6 +38,24 @@ const quant = (v: number) => {
   return q > 255 ? 255 : q;
 };
 
+// Palet warna cakram akresi lubang hitam: gradasi putih-panas di dalam ke merah-plasma di luar
+const BH_COLORS: [number, number, number][] = [
+  [255, 248, 228], // putih keemasan (sangat panas di dekat horizon peristiwa)
+  [255, 196, 75],  // emas menyala
+  [255, 118, 26],  // oranye plasma
+  [210, 46, 24],   // merah akresi luar
+];
+
+interface BlackHoleParticle {
+  r: number;
+  theta: number;
+  speed: number;
+  yOff: number;
+  tier: number;
+  bright: number;
+  size: number;
+}
+
 interface Planet {
   tool: GalaxyTool;
   idx: number;
@@ -110,6 +128,8 @@ export class ToolsGalaxy {
   private planets: Planet[] = [];
   private layout: ListLayout | null = null;
   private stars: StarField | null = null;
+  private bhParticles: BlackHoleParticle[] = [];
+  private bhSpin = 0;
 
   yaw = 0;
   pitch = 1.05;
@@ -237,6 +257,7 @@ export class ToolsGalaxy {
 
     const starN = clamp(Math.round(n * 0.12), 16000, 36000);
     if (!this.stars || this.stars.count !== starN) this.stars = buildStars(starN);
+    if (this.bhParticles.length === 0) this.buildBlackHole();
 
     this.buildBackground();
 
@@ -442,6 +463,7 @@ export class ToolsGalaxy {
     const sdt = this.reduced ? 0 : dt * this.timeScale;
     this.orbitT += sdt;
     this.spin += sdt * SPIN;
+    this.bhSpin += sdt * 0.38;
 
     this.galaxyAlpha += ((this.listMode ? 0 : 1) - this.galaxyAlpha) * (1 - Math.exp(-dt * 2.2));
 
@@ -519,6 +541,9 @@ export class ToolsGalaxy {
     // garis orbit planet yang disorot (titik-titik, di belakang planet)
     if (this.labelA > 0.05 && this.labelIdx >= 0 && !this.listMode) this.plotOrbit(this.planets[this.labelIdx]);
 
+    // Cakram akresi belakang lubang hitam + busur pembelokan gravitasi (lensing)
+    this.plotBlackHoleDisk(true);
+
     for (const p of this.planets) {
       // bintang berkedip: ukurannya naik-turun tipis, makin hilang saat pindah ke daftar
       const tw = this.reduced ? 1 : 1 + 0.12 * (1 - p.e) * Math.sin(this.t * 1.7 + p.idx * 2.1);
@@ -535,6 +560,13 @@ export class ToolsGalaxy {
     }
 
     this.plotStars();
+
+    // Bayangan horizon peristiwa (lubang hitam) + cincin foton putih-emas
+    this.plotBlackHoleShadowAndPhotonRing();
+
+    // Cakram akresi depan lubang hitam (melintas di depan bayangan horizon peristiwa)
+    this.plotBlackHoleDisk(false);
+
     this.compose();
 
     this.lctx.putImageData(this.img, 0, 0);
@@ -654,6 +686,185 @@ export class ToolsGalaxy {
       }
       px = sx;
       py = sy;
+    }
+  }
+
+  private buildBlackHole() {
+    const rng = mulberry32(137);
+    const count = 720;
+    const particles: BlackHoleParticle[] = [];
+    for (let i = 0; i < count; i++) {
+      // Distribusi padat mendekati horizon peristiwa
+      const t = Math.pow(rng(), 1.4);
+      const r = 0.046 + t * 0.086; // rentang 0.046 sampai 0.132
+      const theta = rng() * TAU;
+      // Kecepatan rotasi Keplerian: lebih kencang di bagian dalam
+      const speed = (0.75 + rng() * 0.35) * Math.pow(0.065 / r, 1.15);
+      const yOff = (rng() - 0.5) * 0.005 * (r / 0.132);
+      const tier = t < 0.22 ? 0 : t < 0.52 ? 1 : t < 0.8 ? 2 : 3;
+      const bright = 0.7 + rng() * 0.65;
+      const size = rng() < 0.22 ? 2 : 1;
+      particles.push({ r, theta, speed, yOff, tier, bright, size });
+    }
+    this.bhParticles = particles;
+  }
+
+  /**
+   * Menggambar partikel cakram akresi lubang hitam.
+   * backOnly = true: hanya partikel di belakang pusat (z2 > 0) + efek lensa gravitasi (arc Gargantua).
+   * backOnly = false: partikel di depan pusat (z2 <= 0) yang melintasi bayangan horizon.
+   */
+  private plotBlackHoleDisk(backOnly: boolean) {
+    if (this.bhParticles.length === 0 || this.galaxyAlpha < 0.02) return;
+
+    const cP = Math.cos(this.pitch);
+    const sP = Math.sin(this.pitch);
+    const F = this.R * CAM;
+    const { bw, bh, ps, cx, cy } = this;
+    const vis = this.galaxyAlpha;
+    const accR = this.accR;
+    const accG = this.accG;
+    const accB = this.accB;
+    const zbuf = this.zbuf;
+    const rEh = 0.045; // radius horizon peristiwa (satuan R)
+
+    for (let i = 0; i < this.bhParticles.length; i++) {
+      const p = this.bhParticles[i];
+      // Arah putaran disamakan dengan piringan galaksi dan orbit planet (sudut mengecil seiring waktu & yaw)
+      const angle = p.theta - this.bhSpin * p.speed - this.yaw;
+      const x = p.r * Math.cos(angle);
+      const z = p.r * Math.sin(angle);
+      const y = p.yOff;
+
+      // Rotasi pitch
+      const x1 = x;
+      const z1 = z;
+      const y2 = y * cP + z1 * sP;
+      const z2 = -y * sP + z1 * cP;
+
+      const isBack = z2 > 0;
+      if (backOnly !== isBack) continue;
+
+      // Doppler beaming: dengan arah putaran searah jarum jam (dari atas), sisi kanan bergerak mendekati pengamat
+      const vLos = x1 / p.r;
+      const doppler = clamp(1.0 + 0.55 * vLos, 0.45, 1.8);
+      const tier = doppler > 1.3 ? Math.max(0, p.tier - 1) : doppler < 0.7 ? Math.min(3, p.tier + 1) : p.tier;
+      const col = BH_COLORS[tier];
+      const k = p.bright * doppler * vis * 2.3;
+      const addR = Math.round(col[0] * k);
+      const addG = Math.round(col[1] * k);
+      const addB = Math.round(col[2] * k);
+
+      // Gambar titik cakram akresi
+      const kk = F / (CAM + z2);
+      const ix = Math.floor((cx + x1 * kk) / ps);
+      const iy = Math.floor((cy - y2 * kk) / ps);
+
+      if (ix >= 0 && iy >= 0 && ix < bw && iy < bh) {
+        const idx = iy * bw + ix;
+        if (z2 <= zbuf[idx]) {
+          accR[idx] += addR;
+          accG[idx] += addG;
+          accB[idx] += addB;
+
+          if (p.size === 2 && ix > 0 && iy > 0 && ix < bw - 1 && iy < bh - 1) {
+            const hr = addR >> 1;
+            const hg = addG >> 1;
+            const hb = addB >> 1;
+            for (const o of [idx - 1, idx + 1, idx - bw, idx + bw]) {
+              if (z2 <= zbuf[o]) {
+                accR[o] += hr;
+                accG[o] += hg;
+                accB[o] += hb;
+              }
+            }
+          }
+        }
+      }
+
+      // Gravitational lensing: berkas cahaya dari cakram belakang dibelokkan melengkung
+      // di atas dan di bawah horizon peristiwa seperti lubang hitam Gargantua
+      if (backOnly) {
+        const distNorm = (p.r - 0.046) / 0.086;
+        const lensR = rEh * (1.18 + 0.38 * distNorm);
+        const lensYScale = Math.abs(sP || 1);
+        const lx1 = x1 * (lensR / p.r);
+        const ly2 = -(lensR * lensYScale) * Math.sign(sP || 1);
+        const lz2 = -0.01; // lensed ray tampak di depan latar belakang
+
+        const lkk = F / (CAM + lz2);
+        const lix = Math.floor((cx + lx1 * lkk) / ps);
+        const liy = Math.floor((cy - ly2 * lkk) / ps);
+
+        if (lix >= 0 && liy >= 0 && lix < bw && liy < bh) {
+          const lidx = liy * bw + lix;
+          const lk = k * 0.72;
+          accR[lidx] += Math.round(col[0] * lk);
+          accG[lidx] += Math.round(col[1] * lk);
+          accB[lidx] += Math.round(col[2] * lk);
+        }
+
+        // Busur sekunder di bagian bawah horizon
+        const subLy2 = (lensR * lensYScale * 0.6) * Math.sign(sP || 1);
+        const subLiy = Math.floor((cy - subLy2 * lkk) / ps);
+        if (lix >= 0 && subLiy >= 0 && lix < bw && subLiy < bh) {
+          const subIdx = subLiy * bw + lix;
+          const subLk = k * 0.35;
+          accR[subIdx] += Math.round(col[0] * subLk);
+          accG[subIdx] += Math.round(col[1] * subLk);
+          accB[subIdx] += Math.round(col[2] * subLk);
+        }
+      }
+    }
+  }
+
+  /**
+   * Menggambar bayangan horizon peristiwa (lubang hitam pekat) dan cincin foton putih-emas di tepinya.
+   */
+  private plotBlackHoleShadowAndPhotonRing() {
+    if (this.galaxyAlpha < 0.02) return;
+
+    const { bw, bh, ps, cx, cy } = this;
+    const vis = this.galaxyAlpha;
+    const accR = this.accR;
+    const accG = this.accG;
+    const accB = this.accB;
+    const pcol = this.pcol;
+    const zbuf = this.zbuf;
+
+    const bcx = Math.floor(cx / ps);
+    const bcy = Math.floor(cy / ps);
+    const rEh = (0.045 * this.R) / ps;
+    const rMax = Math.ceil(rEh + 3.2);
+
+    const voidColor = pack32(1, 2, 4);
+
+    for (let dy = -rMax; dy <= rMax; dy++) {
+      const iy = bcy + dy;
+      if (iy < 0 || iy >= bh) continue;
+      for (let dx = -rMax; dx <= rMax; dx++) {
+        const ix = bcx + dx;
+        if (ix < 0 || ix >= bw) continue;
+
+        const d = Math.hypot(dx, dy);
+        const idx = iy * bw + ix;
+
+        if (d <= rEh) {
+          // Bayangan murni di dalam event horizon: menelan semua cahaya di belakangnya
+          pcol[idx] = voidColor;
+          zbuf[idx] = 0; // kedalaman di pusat (menutupi bintang latar & cakram belakang)
+          accR[idx] = 0;
+          accG[idx] = 0;
+          accB[idx] = 0;
+        } else if (d <= rEh + 2.4) {
+          // Cincin foton: cahaya yang terperangkap pada orbit tertutup di tepi horizon peristiwa
+          const ringFrac = 1 - (d - rEh) / 2.4;
+          const gain = ringFrac * ringFrac * vis * 3.4;
+          accR[idx] += Math.round(255 * gain);
+          accG[idx] += Math.round(245 * gain);
+          accB[idx] += Math.round(215 * gain);
+        }
+      }
     }
   }
 
@@ -847,14 +1058,14 @@ export class ToolsGalaxy {
     let maxW = 1;
     for (const p of this.planets) maxW = Math.max(maxW, getTextSprite(p.tool.name, "#fff").w);
     const tu = clamp(Math.floor(((L.colW - 7 * ps - 18) * dpr) / maxW), 1, unit);
-    const hu = Math.max(tu, Math.round(unit * 1.25));
+    const hu = Math.max(tu, Math.round(unit * 1.55));
 
     for (const hd of L.headers) {
       const first = this.planets.find((p) => p.tool.tier === hd.tier);
       if (!first) continue;
       const a = smoothstep((first.raw - 0.78) / 0.22);
       if (a < 0.01) continue;
-      this.text(getTextSprite(hd.text, "#a8c0cc"), hd.x, hd.y, hu, a * 0.95);
+      this.text(getTextSprite(hd.text, "#e2eceb"), hd.x, hd.y, hu, a * 0.98);
     }
 
     for (const p of this.planets) {
