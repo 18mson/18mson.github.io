@@ -97,8 +97,8 @@ export default function ToolsGalaxy() {
   };
 
   const segment = (active: boolean) =>
-    `cursor-pointer rounded-full px-3.5 py-1.5 font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-koi ${
-      active ? "bg-white/15 text-white" : "text-white/60 hover:text-white"
+    `relative z-10 cursor-pointer rounded-full px-3.5 py-1.5 font-medium transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-koi ${
+      active ? "text-white" : "text-white/60 hover:text-white"
     }`;
 
   return (
@@ -135,8 +135,14 @@ export default function ToolsGalaxy() {
             <div
               role="group"
               aria-label="Toolbox view"
-              className="pointer-events-auto flex shrink-0 rounded-full border border-white/15 bg-white/5 p-1 text-xs backdrop-blur"
+              className="pointer-events-auto relative grid shrink-0 grid-cols-2 rounded-full border border-white/15 bg-white/5 p-1 text-xs backdrop-blur"
             >
+              <span
+                aria-hidden="true"
+                className={`pointer-events-none absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-full bg-white/15 transition-transform duration-300 ease-out ${
+                  listMode ? "translate-x-full" : "translate-x-0"
+                }`}
+              />
               <button type="button" aria-pressed={!listMode} onClick={() => setMode(false)} className={segment(!listMode)}>
                 Galaxy
               </button>
