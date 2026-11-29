@@ -35,6 +35,7 @@ export default function KoiCanvas({ onFirstFeed, variant = "hero" }: KoiCanvasPr
 
   const prevDarkRef = useRef(false);
   const isTransitioningRef = useRef(false);
+  const safetyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const transitionRef = useRef<{
     toAscii: boolean;
     origin: { x: number; y: number };
@@ -120,6 +121,11 @@ export default function KoiCanvas({ onFirstFeed, variant = "hero" }: KoiCanvasPr
         }),
       );
       setTransition(nextTransition);
+
+      if (safetyTimerRef.current) clearTimeout(safetyTimerRef.current);
+      safetyTimerRef.current = setTimeout(() => {
+        if (isTransitioningRef.current) handleCompleteRef.current();
+      }, 1450);
     };
 
     window.addEventListener("koi:ascii-toggle", onAsciiToggle);
@@ -160,6 +166,11 @@ export default function KoiCanvas({ onFirstFeed, variant = "hero" }: KoiCanvasPr
       }),
     );
     setTransition(nextTransition);
+
+    if (safetyTimerRef.current) clearTimeout(safetyTimerRef.current);
+    safetyTimerRef.current = setTimeout(() => {
+      if (isTransitioningRef.current) handleCompleteRef.current();
+    }, 1450);
   }, []);
 
   const handleProgress = (_progress: number, r: number) => {
@@ -206,11 +217,17 @@ export default function KoiCanvas({ onFirstFeed, variant = "hero" }: KoiCanvasPr
         new CustomEvent("koi:ascii-toggle-end", { detail: { isAscii: targetAscii } }),
       );
     } finally {
+      if (safetyTimerRef.current) {
+        clearTimeout(safetyTimerRef.current);
+        safetyTimerRef.current = null;
+      }
       isTransitioningRef.current = false;
       transitionRef.current = null;
       setTransition(null);
     }
   };
+  const handleCompleteRef = useRef(handleComplete);
+  handleCompleteRef.current = handleComplete;
 
   if (!isHero) {
     return (

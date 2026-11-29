@@ -99,11 +99,19 @@ export default function AsciiShockwave({
       });
     }
 
+    let finished = false;
+    let timeoutId = 0;
+
     const finish = () => {
+      if (finished) return;
+      finished = true;
       cancelAnimationFrame(raf);
+      window.clearTimeout(timeoutId);
       onProgressRef.current(1, maxR);
       onCompleteRef.current();
     };
+
+    timeoutId = window.setTimeout(finish, duration * 1000 + 250);
 
     const onScroll = () => {
       // Instant complete if user scrolls during transition
@@ -235,7 +243,9 @@ export default function AsciiShockwave({
     raf = requestAnimationFrame(frame);
 
     return () => {
+      finished = true;
       cancelAnimationFrame(raf);
+      window.clearTimeout(timeoutId);
       window.removeEventListener("scroll", onScroll);
     };
   }, [origin, duration]);

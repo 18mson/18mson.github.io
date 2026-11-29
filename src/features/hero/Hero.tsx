@@ -27,7 +27,7 @@ export default function Hero({ koi, children }: HeroProps) {
   useEffect(() => {
     // Warm up font ASCII di background agar seketika siap saat pertama kali di-toggle
     if (typeof document !== "undefined" && "fonts" in document) {
-      document.fonts.load('bold 16rem "CS Guthen ASCII"');
+      document.fonts.load('800 16rem "CS Guthen ASCII"');
     }
 
     if (typeof document !== "undefined" && document.documentElement.classList.contains("ascii-mode")) {
@@ -140,10 +140,8 @@ export default function Hero({ koi, children }: HeroProps) {
           }}
           className={[
             "relative w-full text-center text-[clamp(3.25rem,16vw,16rem)] leading-[1.05] font-extrabold tracking-tight select-none",
-            "transition-all duration-300 ease-out",
-            fontVisible
-              ? "opacity-100 scale-100 blur-0"
-              : "opacity-0 scale-[0.96] blur-[3px]",
+            "transition-opacity duration-300 ease-out",
+            fontVisible ? "opacity-100" : "opacity-0",
           ].join(" ")}
         >
           {"Muhamad Son"}
@@ -154,14 +152,14 @@ export default function Hero({ koi, children }: HeroProps) {
             tabIndex={0}
             aria-label="Toggle ASCII style mode"
             title="ASCII mode"
-            onPointerDown={handleToggle}
+            onPointerDown={(e) => e.stopPropagation()}
             onClick={handleToggle}
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === " ") {
                 handleToggle(e);
               }
             }}
-            className="pointer-events-auto relative inline-block cursor-pointer select-none font-serif transition-transform duration-200 hover:scale-125 focus:outline-none before:absolute before:-inset-4 before:content-['']"
+            className="pointer-events-auto relative z-30 inline-block cursor-pointer select-none font-serif transition-transform duration-200 hover:scale-125 focus:outline-none before:absolute before:-inset-4 before:content-['']"
           >
             &apos;
           </span>
